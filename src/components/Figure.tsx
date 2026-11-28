@@ -434,7 +434,11 @@ export function Figure({
       // ================= bloom (dU) =================
       // `__HUM_BLOOM_K` = faktor kalibrasi (bukan bagian bundle) — dipakai gerbang untuk
       // mencocokkan bobot rantai mip (three: compositeMaterial bloomFactors) dengan rebuild.
-      const bk = Number(numHook('__HUM_BLOOM_K' as any) ?? 1)
+      // P17: sapuan kalibrasi (K = 0,25 … 2,0, 17 frame/titik) menempatkan optimum di
+      // K ≈ 0,50 ± 0,15 — rantai mip three.js menjumlahkan 5 tingkat dengan bobot yang
+      // efektifnya ±2x bobot komposit kita. Nilai dibakukan sebagai default; hook tetap ada
+      // supaya gerbang paritas masih bisa menyapu ulang tanpa mengubah sumber.
+      const bk = Number(numHook('__HUM_BLOOM_K' as any) ?? 0.5)
       bloom.composite({
         intensity: (0.25 + 1.3 * surge) * bk,
         threshold: 0.62 - 0.34 * surge,
