@@ -109,11 +109,16 @@ export function Figure({
   visible = true,
   birthRef,
   onError,
+  onFig,
 }: {
   state: string
   visible?: boolean
   birthRef: React.MutableRefObject<number>
   onError?: (msg: string) => void
+  /** P23 (F-166): bundle menyimpan `fig` di komponen yang sama dengan kanvas 2D
+      (`x.current.fig`) sehingga jalur 2D bisa memakai `fig.shadow` sebagai mask oklusi.
+      Di sini `fig` dibangun di Figure, jadi dikirim balik ke HumanoidMode lewat callback. */
+  onFig?: (f: Fig) => void
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const [fig, setFig] = useState<Fig | null>(null)
@@ -127,7 +132,9 @@ export function Figure({
       .then((bag) => {
         if (dead) return
         try {
-          setFig(buildFig(bag, buildVeinCanvas(bag.idle)))
+          const f = buildFig(bag, buildVeinCanvas(bag.idle))
+          setFig(f)
+          onFig?.(f)
         } catch (e) {
           onError?.(String(e).slice(0, 200))
         }

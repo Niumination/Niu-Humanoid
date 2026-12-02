@@ -19,6 +19,7 @@ import { buildVeinCanvas } from '../lib/veins'
 import { fireMoment, MOMENTS } from '../lib/cues'
 import '../lib/audio' // registrasi renderer "apexSound" (efek samping, seperti bundle)
 import { buildEdgeParticles, buildEdgePoints, type EdgeParticle } from '../lib/edge'
+import { type Fig } from '../lib/fig'
 import {
   buildListeningRings, buildVeins, createFade, drawState, drawTransition, normalizeState,
   transitionDuration, type Fade, type State,
@@ -49,6 +50,8 @@ const newCanvas = (n: number) => {
 }
 
 export function HumanoidMode({ state, onExit }: { state: string; onExit: () => void }) {
+  /** P23 (F-166): `fig` dibangun di <Figure>; jalur 2D memerlukan `fig.shadow`. */
+  const figRef = useRef<Fig | null>(null)
   const [bag, setBag] = useState<AssetBag | null>(null)
   const plateRef = useRef<HTMLCanvasElement | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -211,14 +214,29 @@ export function HumanoidMode({ state, onExit }: { state: string; onExit: () => v
       }
       stepEnergy(fade.to, dt)
       const frame = { state: fade.to, energy, strongMix, t, reduced: reduce, images, veins, rings, maskSrc: bag.idle }
+      // P23 (F-166, TERUKUR probe-lapisan2 @ live): saat jalur 3D hidup — bundle
+      //   `ot = () => !reduced && !!x.current?.fig && !window.__HUM_FORCE_2D` —
+      // kanvas 2D TIDAK menggambar figur lagi; ia hanya menampilkan `fig.shadow`
+      // (siluet hitam: rentang baris penuh + alas pekat di bawah baris lebar-penuh):
+      //   ge.clearRect(0,0,_e,Te); ge.drawImage(fig.shadow, 0,0,_e,Te); return
+      // Tanpa ini alfa kanvas 2D kita di pita bawah hanya 0,19-0,39 sedangkan live 0,96-1,00,
+      // sehingga medan titik latar menembus alas figur (galat blok bawah 20,5).
+      const shadow = figRef.current?.shadow
+      const pakaiShadow = !reduce && !!shadow && !(window as any).__HUM_FORCE_2D
       ge.clearRect(0, 0, C, C)
-      if (fade.p < 1) fade = drawTransition(ge, C, C, fade, dt, frame, prevCv, nextCv, glowCv, maskCv)
-      else drawState(ge, C, C, frame)
+      if (pakaiShadow) {
+        ge.drawImage(shadow as HTMLCanvasElement, 0, 0, C, C)
+      } else if (fade.p < 1) {
+        fade = drawTransition(ge, C, C, fade, dt, frame, prevCv, nextCv, glowCv, maskCv)
+      } else {
+        drawState(ge, C, C, frame)
+      }
       // HARNESS SEAM: status crossfade untuk gerbang D (tidak memengaruhi rendering)
       ;(window as any).__HUM_FADE = { p: fade.p, dur: fade.dur, to: fade.to, dt }
       updateHorn(TIMELINE.total)
-      // bundle: at(_e, Te, Ye, Ge, pt, 1) — intensitas 1 di steady-state; `if (He) return`
-      if (!reduce) drawEdgeParticles(ge, C, C, dt, fade.to, energy, 1, edgeParticles)
+      // bundle: at(_e, Te, Ye, Ge, pt, 1) — intensitas 1 di steady-state; `if (He) return`.
+      // Cabang shadow di bundle `return` SEBELUM at(), jadi tanpa partikel tepi.
+      if (!reduce && !pakaiShadow) drawEdgeParticles(ge, C, C, dt, fade.to, energy, 1, edgeParticles)
     }
 
     // P15-B: `?t=` melewati animasi kelahiran (adegan langsung dianggap "sudah lahir"). Tanpa ini
@@ -364,7 +382,7 @@ export function HumanoidMode({ state, onExit }: { state: string; onExit: () => v
             URUTAN PENTING: di bundle kanvas WebGL figur berada SETELAH kanvas 2D dalam DOM
             (probe-live-canvastype: [backdrop gl, plate 2d, figure gl]) dan bersifat opak,
             jadi figur menutupi plate. */}
-        <Figure state={state} visible birthRef={birthRef} />
+        <Figure state={state} visible birthRef={birthRef} onFig={(f) => { figRef.current = f }} />
       </div>
 
       {/* ring CSS — keyframes & nilai verbatim dari bundle */}
