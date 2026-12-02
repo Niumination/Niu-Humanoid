@@ -277,11 +277,11 @@ export function Backdrop({
             // itulah sebab utama area samping gelap. Mix-blend diatur di bawah (F-156).
             opacity: 1,
             pointerEvents: 'none',
-            // F-156: kanvas titik live berperilaku ADITIF terhadap gambar diam (terukur: sisi
-            // kiri 17,7 → 19,3 saat kanvas ditumpuk; source-over kita justru menggelapkan ke
-            // 15,8 karena setiap sprite menulis alfa 1). `plus-lighter` = penjumlahan murni,
-            // sesuai AdditiveBlending di bundle. Gerbang: 9,44 → 7,36.
-            mixBlendMode: ((new URLSearchParams(window.location.search).get('bgb') || 'plus-lighter') as any),
+            // F-158 (P22): bundel ASLI memakai mixBlendMode 'screen' pada kanvas titik ini
+            // (r3f Canvas style), BUKAN 'plus-lighter'. plus-lighter menjumlah murni sehingga
+            // pita pegunungan terang jadi +2,5 R / +3,1 G / +3,1 B di layar. Terukur live via
+            // ?bgb=screen: sayap 7,81 → 6,70 · gerbang fase 6,957/8,252 → 6,601/7,947.
+            mixBlendMode: ((new URLSearchParams(window.location.search).get('bgb') || 'screen') as any),
           }}
         />
       )}
