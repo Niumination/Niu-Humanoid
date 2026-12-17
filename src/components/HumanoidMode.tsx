@@ -15,6 +15,10 @@ const backingSize = (cssPx: number) => {
 }
 import { buildPlate } from '../lib/plate'
 import { buildAssembly, renderBirthFrame, TIMELINE, type Assembly } from '../lib/birth'
+
+// Start a subtle GPU handoff during mid-late assembly; finish before the particle endpoint.
+const FIGURE_REVEAL_START = 5.0
+const FIGURE_REVEAL_MS = 2000
 import { buildVeinCanvas } from '../lib/veins'
 import { fireMoment, MOMENTS } from '../lib/cues'
 import '../lib/audio' // registrasi renderer "apexSound" (efek samping, seperti bundle)
@@ -52,7 +56,12 @@ const newCanvas = (n: number) => {
 export function HumanoidMode({ state, onExit }: { state: string; onExit: () => void }) {
   /** P23 (F-166): `fig` dibangun di <Figure>; jalur 2D memerlukan `fig.shadow`. */
   const figRef = useRef<Fig | null>(null)
+  const figureReadyRef = useRef(false)
   const [bag, setBag] = useState<AssetBag | null>(null)
+  // Keep the GPU figure hidden during the birth timeline; otherwise its finished silhouette
+  // overlays the 2D wipe/particle assembly and makes the avatar appear complete from frame one.
+  const [birthComplete, setBirthComplete] = useState(false)
+  const [figureRevealStarted, setFigureRevealStarted] = useState(false)
   const plateRef = useRef<HTMLCanvasElement | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [birthText, setBirthText] = useState('ASSEMBLING... 25%')  // nilai awal verbatim bundle
@@ -101,9 +110,6 @@ export function HumanoidMode({ state, onExit }: { state: string; onExit: () => v
     // bundle: r.current.idle DIGANTI dengan bU(idle) → dasar semua plate & lapisan steady
     const idleVein = buildVeinCanvas(bag.idle)
     const plateIdle = buildPlate(bag, 'idle', idleVein)
-    const scratch = document.createElement('canvas')
-    scratch.width = C
-    scratch.height = C
     // bundle: assembly: CU(bU(idle)) — bU meredupkan haze, mengubah set sampel >95
     assemblyRef.current = buildAssembly(idleVein)
     // bundle: edgeParticles: PU(AU(idle)), veins: RU(idle), listeningRings dari webp listening
@@ -123,7 +129,6 @@ export function HumanoidMode({ state, onExit }: { state: string; onExit: () => v
     const fitBuffers = (n: number) => {
       if (prevCv.width === n) return
       prevCv = newCanvas(n); nextCv = newCanvas(n); glowCv = newCanvas(n); maskCv = newCanvas(n)
-      scratch.width = n; scratch.height = n
     }
     const syncSize = () => {
       const n = backingSize(cv.clientWidth)
@@ -214,18 +219,16 @@ export function HumanoidMode({ state, onExit }: { state: string; onExit: () => v
       }
       stepEnergy(fade.to, dt)
       const frame = { state: fade.to, energy, strongMix, t, reduced: reduce, images, veins, rings, maskSrc: bag.idle }
-      // P23 (F-166, TERUKUR probe-lapisan2 @ live): saat jalur 3D hidup — bundle
-      //   `ot = () => !reduced && !!x.current?.fig && !window.__HUM_FORCE_2D` —
-      // kanvas 2D TIDAK menggambar figur lagi; ia hanya menampilkan `fig.shadow`
-      // (siluet hitam: rentang baris penuh + alas pekat di bawah baris lebar-penuh):
-      //   ge.clearRect(0,0,_e,Te); ge.drawImage(fig.shadow, 0,0,_e,Te); return
-      // Tanpa ini alfa kanvas 2D kita di pita bawah hanya 0,19-0,39 sedangkan live 0,96-1,00,
-      // sehingga medan titik latar menembus alas figur (galat blok bawah 20,5).
-      const shadow = figRef.current?.shadow
-      const pakaiShadow = !reduce && !!shadow && !(window as any).__HUM_FORCE_2D
+      // GPU figure is rendered by its own canvas above this layer. Keep this 2D canvas
+      // transparent in the GPU path: the old opaque silhouette mask caused the distracting
+      // black portrait-shaped/rectangular patch behind the avatar.
+      const adaFigureGPU = !reduce && !!figRef.current && !(window as any).__HUM_FORCE_2D
       ge.clearRect(0, 0, C, C)
-      if (pakaiShadow) {
-        ge.drawImage(shadow as HTMLCanvasElement, 0, 0, C, C)
+      // Do not paint the old opaque black silhouette/occlusion plate behind the GPU avatar.
+      // It reads as a black box on mobile and obscures the animated point-cloud backdrop.
+      // The GPU figure is already rendered above this transparent canvas.
+      if (adaFigureGPU) {
+        // intentionally transparent
       } else if (fade.p < 1) {
         fade = drawTransition(ge, C, C, fade, dt, frame, prevCv, nextCv, glowCv, maskCv)
       } else {
@@ -236,7 +239,7 @@ export function HumanoidMode({ state, onExit }: { state: string; onExit: () => v
       updateHorn(TIMELINE.total)
       // bundle: at(_e, Te, Ye, Ge, pt, 1) — intensitas 1 di steady-state; `if (He) return`.
       // Cabang shadow di bundle `return` SEBELUM at(), jadi tanpa partikel tepi.
-      if (!reduce && !pakaiShadow) drawEdgeParticles(ge, C, C, dt, fade.to, energy, 1, edgeParticles)
+      if (!reduce && !adaFigureGPU) drawEdgeParticles(ge, C, C, dt, fade.to, energy, 1, edgeParticles)
     }
 
     // P15-B: `?t=` melewati animasi kelahiran (adegan langsung dianggap "sudah lahir"). Tanpa ini
@@ -248,7 +251,9 @@ export function HumanoidMode({ state, onExit }: { state: string; onExit: () => v
     // justru harus menampilkan bingkai kelahiran pada detik itu (beku) — kalau tidak, seluruh rentang
     // kelahiran tampak sama dan gerbang fase tidak bisa membedakan apa pun (terukur: rentang 0,0021).
     const lewatiKelahiran = reduce || skipFlag || (tPin !== null && tPin >= TIMELINE.total)
+    setBirthComplete(lewatiKelahiran)
     if (lewatiKelahiran) {
+      setFigureRevealStarted(true)
       progressRef.current = 1
       setBirthText('')            // bundle: J("") → readout disembunyikan
       // bundle: Ye = min(.05, (fe-ke)/1e3) — dt nyata, termasuk jalur reduced/skip
@@ -267,6 +272,7 @@ export function HumanoidMode({ state, onExit }: { state: string; onExit: () => v
     const t0 = performance.now() - ((asmOff ? asmOff : (tPin ?? 0)) * 1000)
     let raf = 0
     let done = false
+    let revealStarted = false
     let last = performance.now()
     const frame = (now?: number) => {
       const nowMs = now ?? performance.now()
@@ -278,8 +284,19 @@ export function HumanoidMode({ state, onExit }: { state: string; onExit: () => v
       // (fase kelahiran) tetap berjalan mengikuti jam dinding → dua tangkapan berbeda (MAE diri 11,88).
       // Dengan beku, `?t=<detik>` = satu bingkai kelahiran yang bisa diulang persis.
       const t = asmEl != null ? asmEl : (tPin !== null ? tPin : (performance.now() - t0) / 1000)
+      if (!revealStarted && t >= FIGURE_REVEAL_START) {
+        revealStarted = true
+        setFigureRevealStarted(true)
+      }
+      if (!done && t >= TIMELINE.total && !figureReadyRef.current) {
+        // Keep the last completed particle frame on screen until the GPU avatar has drawn
+        // at least once; never clear to a blank between the two renderers.
+        raf = requestAnimationFrame(frame)
+        return
+      }
       if (!done && t >= TIMELINE.total) {
         done = true
+        setBirthComplete(true)
         progressRef.current = 1
         setBirthText('')
         // state steady pertama langsung tanpa crossfade
@@ -294,7 +311,7 @@ export function HumanoidMode({ state, onExit }: { state: string; onExit: () => v
       updateHorn(t)
       ge.clearRect(0, 0, C, C)
       const s = renderBirthFrame(
-        ge, C, C, t, assemblyRef.current!, plateIdle, scratch, dt, edgeParticles,
+        ge, C, C, t, assemblyRef.current!, dt, edgeParticles,
         // P15-B4: argumen waktu untuk butiran/twinkle harus ikut dibekukan saat `?t=`. Sebelum ini,
         // `?t=5` masih menerima jam dinding → dua tangkapan bisa berbeda (MAE diri terukur 11,64).
         tPin !== null ? tPin : nowMs / 1000
@@ -356,11 +373,12 @@ export function HumanoidMode({ state, onExit }: { state: string; onExit: () => v
   return (
     <section
       data-testid="humanoid-mode"
+      data-birth-complete={birthComplete ? 'true' : 'false'}
       aria-label="Apex cinematic humanoid"
       style={{ position: 'fixed', inset: 0, zIndex: 75, overflow: 'hidden', background: '#000', color: YA, fontFamily: 'var(--font-ui)' }}
     >
       {/* latar: xU — img statis + point-cloud WebGL (komponen & urutan verbatim) */}
-      {!noBg && <Backdrop visible={bgVisible} birthRef={birthRef} />}
+      {!noBg && <Backdrop visible={true} birthRef={birthRef} />}
 
       {/* frame portrait: persegi min(100vw,100vh), di tengah */}
       <div
@@ -382,7 +400,7 @@ export function HumanoidMode({ state, onExit }: { state: string; onExit: () => v
             URUTAN PENTING: di bundle kanvas WebGL figur berada SETELAH kanvas 2D dalam DOM
             (probe-live-canvastype: [backdrop gl, plate 2d, figure gl]) dan bersifat opak,
             jadi figur menutupi plate. */}
-        <Figure state={state} visible birthRef={birthRef} onFig={(f) => { figRef.current = f }} />
+        <Figure state={state} visible={figureRevealStarted || birthComplete} revealDuration={birthComplete ? 140 : FIGURE_REVEAL_MS} birthRef={birthRef} onFig={(f) => { figRef.current = f }} onReady={() => { figureReadyRef.current = true }} />
       </div>
 
       {/* ring CSS — keyframes & nilai verbatim dari bundle */}

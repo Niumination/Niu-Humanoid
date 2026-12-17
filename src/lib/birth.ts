@@ -4,13 +4,12 @@
  *   Rs       → { total: 7.4, ignition: 6.2, hornPeak: 6.2 + 3.2*.19 }
  *   blok render `if (Ke < Rs.total) { … }` di dalam loop rAF
  *
- * Konstanta yang dipakai di sini semuanya angka asli dari bundle; tidak ada yang dibulatkan:
- *   Ht = .06 + (t - 1.75) * .88 / 4.6            → garis wipe horizontal
+ * Konstanta partikel dipertahankan; raster plate/wipe sengaja tidak dirender saat kelahiran
+ * agar tidak membuka latar kotak gelap di belakang avatar.
  *   alpha partikel = .45 + .5 * An               → fase terbang (bezier kubik)
  *   alpha partikel = An * .9                     → fase diam, An = 1 - smoothstep((t-d-.35)/.8)
- *   S = max(S, mn / n * .99)                     → progres untuk teks ASSEMBLING
- *   Ui = smoothstep((t/total - .84) / .16)       → denyut akhir
- *   Di = sin(PI * min(.5, Ui))                   → kilau radial 'lighter', alpha Di*.8
+ *   S = max(S, mn / n * .99)                      → progres untuk teks ASSEMBLING
+ *   Ui = smoothstep((t/total - .84) / .16)       → pulse akhir/core
  *   warna bucket = ["#19ddff","#bfeeff","#ffb54d","#ffd98a"]
  */
 export const TIMELINE = { total: 7.4, ignition: 6.2, hornPeak: 6.2 + 3.2 * 0.19 } as const
@@ -20,25 +19,6 @@ import { buildMotes, drawCore } from './core'
 import { drawEdgeParticles, type EdgeParticle } from './edge'
 
 const MOTES = buildMotes()
-
-/** We() — drawImage dengan skala di sekitar pusat */
-function drawPlateScaled(
-  ctx: CanvasRenderingContext2D,
-  img: CanvasImageSource,
-  w: number,
-  h: number,
-  alpha: number,
-  scale: number
-) {
-  if (!img || alpha <= 0.002) return
-  ctx.save()
-  ctx.globalAlpha = Math.max(0, Math.min(1, alpha))
-  ctx.translate(w / 2, h / 2)
-  ctx.scale(scale, scale)
-  ctx.translate(-w / 2, -h / 2)
-  ctx.drawImage(img, 0, 0, w, h)
-  ctx.restore()
-}
 
 export const clamp01 = (i: number) => Math.max(0, Math.min(1, i))
 export const smoothstep01 = (i: number) => {
@@ -108,7 +88,7 @@ export function buildAssembly(img: CanvasImageSource & { width: number; height: 
 
 /**
  * renderBirthFrame — satu frame timeline assembly.
- * `plate` = kanvas idle 900×t (hasil buildPlate(bag,'idle')).
+ * Menggambar hanya motes/core/edge particles pada latar transparan.
  * Mengembalikan progres S (untuk teks ASSEMBLING).
  */
 export function renderBirthFrame(
@@ -117,43 +97,20 @@ export function renderBirthFrame(
   H: number,
   t: number,
   assembly: Assembly,
-  plate: HTMLCanvasElement,
-  scratch: HTMLCanvasElement,
   dt = 1 / 60,
   edges: EdgeParticle[] = [],
   /**
    * phase — detik WAKTU NYATA (bundle: Pe = timestamp/1e3), terpisah dari `t`
-   * (waktu timeline yang bisa dibekukan lewat __HUM_ASM_EL). Dipakai untuk
-   * napas plate dan goyangan mote inti; keduanya di bundle tidak dibekukan.
+   * (waktu timeline yang bisa dibekukan lewat __HUM_ASM_EL). Dipakai untuk goyangan
+   * mote inti; waktu ini di bundle tidak dibekukan.
    */
   phase = t
 ): number {
   const Ot = TIMELINE.total
-  // denyut napas plate (xt di bundle: 1 + sin(Pe*.95)*.0035)
-  const breath = 1 + Math.sin(phase * 0.95) * 0.0035
-  // --- wipe: potongan plate yang "sudah terbangun" ---
-  const Ht = 0.06 + ((t - 1.75) * 0.88) / 4.6
-  if (Ht > 0.01) {
-    const b = scratch.getContext('2d')!
-    b.setTransform(1, 0, 0, 1, 0, 0)
-    b.globalCompositeOperation = 'source-over'
-    b.fillStyle = '#000'
-    b.fillRect(0, 0, W, H)
-    drawPlateScaled(b, plate, W, H, 1, breath)
-    // mask kanvas terpisah
-    const mctx = document.createElement('canvas')
-    mctx.width = W; mctx.height = H
-    const mc = mctx.getContext('2d')!
-    const grad = mc.createLinearGradient((Ht - 0.12) * W, 0, (Ht + 0.05) * W, 0)
-    grad.addColorStop(0, 'rgba(255,255,255,1)')
-    grad.addColorStop(1, 'rgba(255,255,255,0)')
-    mc.fillStyle = grad
-    mc.fillRect(0, 0, W, H)
-    b.globalCompositeOperation = 'destination-in'
-    b.drawImage(mctx, 0, 0)
-    b.globalCompositeOperation = 'source-over'
-    ge.drawImage(scratch, 0, 0, W, H)
-  }
+  // Do not wipe/reveal the raster plate during birth. The source WebP contains an opaque
+  // dark full-frame background, which reads as a black box opening behind the particles.
+  // The particle assembly itself (plus core and edge motes below) builds the avatar; the GPU
+  // figure is revealed only after the timeline completes.
 
   // --- partikel assembly ---
   let mn = 0
@@ -196,27 +153,8 @@ export function renderBirthFrame(
   const Gn = Math.max(0.55, 1 - smoothstep01((t / Ot - 0.82) / 0.15)) * smoothstep01(t / 0.5)
   drawCore(ge, W, H, phase, Gn, 2 + 3 * Ui, 1, MOTES)
 
-  // --- kilau radial penutup ---
-  const Di = Math.sin(Math.PI * Math.min(0.5, Ui) * 1)
-  if (Di > 0.01) {
-    const g = document.createElement('canvas')
-    g.width = W; g.height = H
-    const gc = g.getContext('2d')!
-    gc.fillStyle = '#000'
-    gc.fillRect(0, 0, W, H)
-    drawPlateScaled(gc, plate, W, H, 1, breath)
-    const rad = gc.createRadialGradient(W * 0.5, H * 0.43, 0, W * 0.5, H * 0.43, W * 0.37)
-    rad.addColorStop(0, 'rgba(255,255,255,1)')
-    rad.addColorStop(1, 'rgba(255,255,255,0)')
-    gc.globalCompositeOperation = 'destination-in'
-    gc.fillStyle = rad
-    gc.fillRect(0, 0, W, H)
-    ge.save()
-    ge.globalCompositeOperation = 'lighter'
-    ge.globalAlpha = Di * 0.8
-    ge.drawImage(g, 0, 0, W, H)
-    ge.restore()
-  }
+  // No raster-plate flare here: it contains an opaque full-frame background. The chest core
+  // and assembling/edge motes provide the closing energy cue without opening a black box.
   // --- edge particles: at(W,H,t,"idle",0, smoothstep((t/total-.6)/.4)*(.8+1.4*Ui)) ---
   drawEdgeParticles(
     ge, W, H, dt, 'idle', 0,

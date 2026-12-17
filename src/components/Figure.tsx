@@ -107,18 +107,23 @@ interface AttrSpec {
 export function Figure({
   state,
   visible = true,
+  revealDuration = 140,
   birthRef,
   onError,
   onFig,
+  onReady,
 }: {
   state: string
   visible?: boolean
+  revealDuration?: number
   birthRef: React.MutableRefObject<number>
   onError?: (msg: string) => void
   /** P23 (F-166): bundle menyimpan `fig` di komponen yang sama dengan kanvas 2D
       (`x.current.fig`) sehingga jalur 2D bisa memakai `fig.shadow` sebagai mask oklusi.
       Di sini `fig` dibangun di Figure, jadi dikirim balik ke HumanoidMode lewat callback. */
   onFig?: (f: Fig) => void
+  /** Fires once the first complete GPU frame has been drawn. */
+  onReady?: () => void
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const [fig, setFig] = useState<Fig | null>(null)
@@ -263,6 +268,7 @@ export function Figure({
     let raf = 0
     let last = performance.now()
     let elapsed = 0
+    let readyNotified = false
     const wall0 = performance.now()
 
     const draw = () => {
@@ -451,6 +457,10 @@ export function Figure({
         threshold: 0.62 - 0.34 * surge,
         smoothing: 0.22,
       })
+      if (!readyNotified) {
+        readyNotified = true
+        onReady?.()
+      }
     }
 
     draw()
@@ -477,7 +487,7 @@ export function Figure({
         height: '100%',
         display: 'block',
         opacity: visible ? 1 : 0,
-        transition: 'opacity 140ms',
+        transition: `opacity ${revealDuration}ms ease-out`,
         pointerEvents: 'none',
       }}
     />
